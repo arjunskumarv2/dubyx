@@ -16,8 +16,9 @@ export const getDashboardStats = async (_req: Request, res: Response) => {
     pendingInvoices,
     lowStockProducts,
     activeSalesmen,
+    pendingCustomers,
   ] = await Promise.all([
-    prisma.customer.count({ where: { isActive: true } }),
+    prisma.customer.count({ where: { isActive: true, approvalStatus: 'APPROVED' } }),
     prisma.product.count({ where: { isActive: true } }),
     prisma.order.count({ where: { createdAt: { gte: today } } }),
     prisma.order.count({ where: { createdAt: { gte: thisMonth } } }),
@@ -30,6 +31,7 @@ export const getDashboardStats = async (_req: Request, res: Response) => {
     }),
     prisma.product.count({ where: { isActive: true, currentStock: { lte: 10 } } }),
     prisma.user.count({ where: { role: 'SALESMAN', isActive: true } }),
+    prisma.customer.count({ where: { isActive: true, approvalStatus: 'PENDING' } }),
   ]);
 
   const pendingAmount = (pendingInvoices._sum.total || 0) - (pendingInvoices._sum.paidAmount || 0);
@@ -45,6 +47,7 @@ export const getDashboardStats = async (_req: Request, res: Response) => {
     pendingInvoicesCount: pendingInvoices._count,
     lowStockProducts,
     activeSalesmen,
+    pendingCustomers,
   });
 };
 

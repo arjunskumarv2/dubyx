@@ -17,3 +17,4 @@ mobile-app/.packages
 deploy/.env
 deploy/portal/
 deploy/docker-compose.override.yml
+/Dubyx*.apk

@@ -80,6 +80,14 @@ enum ZatcaStatus {
   FAILED
 }
 
+// Customers a salesman adds wait for a supervisor (admin/manager) before
+// they can be ordered for
+enum CustomerApproval {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
 enum JourneyType {
   PLANNED
   EMERGENCY
@@ -99,63 +107,72 @@ enum JourneyStopStatus {
 }
 
 model User {
-  id          String   @id @default(uuid())
-  name        String
-  email       String   @unique
-  phone       String?
-  password    String
-  role        Role     @default(SALESMAN)
-  isActive    Boolean  @default(true)
-  avatar      String?
-  area        String?
-  fcmToken    String?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id        String   @id @default(uuid())
+  name      String
+  email     String   @unique
+  phone     String?
+  password  String
+  role      Role     @default(SALESMAN)
+  isActive  Boolean  @default(true)
+  avatar    String?
+  area      String?
+  fcmToken  String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  orders           Order[]
-  gpsLogs          GpsLog[]
-  collections      Collection[]
-  invoices         Invoice[]
-  routes           Route[]
-  checkIns         CheckIn[]
-  vanLoads         VanLoad[]
-  attendance       Attendance[]
-  stockRequests    StockRequest[]
-  assignedVehicles Vehicle[]
-  journeyPlans     JourneyPlan[]
-  journeys         Journey[]      @relation("JourneySalesman")
-  createdJourneys  Journey[]      @relation("JourneyCreator")
+  orders            Order[]
+  gpsLogs           GpsLog[]
+  collections       Collection[]
+  invoices          Invoice[]
+  routes            Route[]
+  checkIns          CheckIn[]
+  vanLoads          VanLoad[]
+  attendance        Attendance[]
+  stockRequests     StockRequest[]
+  assignedVehicles  Vehicle[]
+  journeyPlans      JourneyPlan[]
+  journeys          Journey[]      @relation("JourneySalesman")
+  createdJourneys   Journey[]      @relation("JourneyCreator")
+  createdCustomers  Customer[]     @relation("CustomerCreator")
+  approvedCustomers Customer[]     @relation("CustomerApprover")
 
   @@map("users")
 }
 
 model Customer {
-  id             String   @id @default(uuid())
-  shopName       String
-  arabicShopName String?
-  ownerName      String
-  phone          String
-  email          String?
-  address        String
-  area           String
-  route          String?
-  latitude       Float?
-  longitude      Float?
-  creditLimit    Float    @default(0)
-  taxNumber      String?
-  vatNumber      String?
-  crNumber       String?
-  buildingNumber String?
-  street         String?
-  district       String?
-  city           String?
-  postalCode     String?
+  id               String           @id @default(uuid())
+  shopName         String
+  arabicShopName   String?
+  ownerName        String
+  phone            String
+  email            String?
+  address          String
+  area             String
+  route            String?
+  latitude         Float?
+  longitude        Float?
+  creditLimit      Float            @default(0)
+  taxNumber        String?
+  vatNumber        String?
+  crNumber         String?
+  buildingNumber   String?
+  street           String?
+  district         String?
+  city             String?
+  postalCode       String?
   additionalNumber String?
-  photos         String[]
-  notes          String?
-  isActive       Boolean  @default(true)
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  photos           String[]
+  notes            String?
+  isActive         Boolean          @default(true)
+  approvalStatus   CustomerApproval @default(APPROVED)
+  createdById      String?
+  createdBy        User?            @relation("CustomerCreator", fields: [createdById], references: [id])
+  approvedById     String?
+  approvedBy       User?            @relation("CustomerApprover", fields: [approvedById], references: [id])
+  approvedAt       DateTime?
+  rejectionReason  String?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
 
   orders       Order[]
   collections  Collection[]
@@ -168,37 +185,37 @@ model Customer {
 }
 
 model Category {
-  id          String    @id @default(uuid())
+  id          String   @id @default(uuid())
   name        String
   description String?
-  isActive    Boolean   @default(true)
-  createdAt   DateTime  @default(now())
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
 
-  products    Product[]
+  products Product[]
 
   @@map("categories")
 }
 
 model Product {
-  id             String    @id @default(uuid())
-  name           String
-  sku            String    @unique
-  barcode        String?
-  description    String?
-  categoryId     String
-  category       Category  @relation(fields: [categoryId], references: [id])
-  sellingPrice   Float
-  costPrice      Float
-  taxRate        Float       @default(15)
-  vatCategory    VatCategory @default(STANDARD)
-  unit           String    @default("PCS")
-  currentStock   Int       @default(0)
-  minStock       Int       @default(10)
-  expiryDate     DateTime?
-  image          String?
-  isActive       Boolean   @default(true)
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  id           String      @id @default(uuid())
+  name         String
+  sku          String      @unique
+  barcode      String?
+  description  String?
+  categoryId   String
+  category     Category    @relation(fields: [categoryId], references: [id])
+  sellingPrice Float
+  costPrice    Float
+  taxRate      Float       @default(15)
+  vatCategory  VatCategory @default(STANDARD)
+  unit         String      @default("PCS")
+  currentStock Int         @default(0)
+  minStock     Int         @default(10)
+  expiryDate   DateTime?
+  image        String?
+  isActive     Boolean     @default(true)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
 
   orderItems        OrderItem[]
   stockMovements    StockMovement[]
@@ -225,8 +242,8 @@ model Order {
   createdAt    DateTime    @default(now())
   updatedAt    DateTime    @updatedAt
 
-  items        OrderItem[]
-  invoice      Invoice?
+  items   OrderItem[]
+  invoice Invoice?
 
   @@map("orders")
 }
@@ -247,76 +264,76 @@ model OrderItem {
 }
 
 model Invoice {
-  id             String        @id @default(uuid())
-  invoiceNumber  String        @unique
-  uuid           String        @unique @default(uuid())
-  invoiceType    InvoiceType   @default(STANDARD)
-  invoiceKind    InvoiceKind   @default(INVOICE)
-  orderId        String?       @unique
-  order          Order?        @relation(fields: [orderId], references: [id])
-  customerId     String
-  customer       Customer      @relation(fields: [customerId], references: [id])
-  generatedById  String
-  generatedBy    User          @relation(fields: [generatedById], references: [id])
-  paymentStatus  PaymentStatus @default(PENDING)
-  subtotal       Float
-  taxAmount      Float         @default(0)
-  discount       Float         @default(0)
-  total          Float
-  paidAmount     Float         @default(0)
-  dueDate        DateTime?
-  supplyDate     DateTime?
-  notes          String?
-  pdfPath        String?
-  xmlPath        String?
+  id            String        @id @default(uuid())
+  invoiceNumber String        @unique
+  uuid          String        @unique @default(uuid())
+  invoiceType   InvoiceType   @default(STANDARD)
+  invoiceKind   InvoiceKind   @default(INVOICE)
+  orderId       String?       @unique
+  order         Order?        @relation(fields: [orderId], references: [id])
+  customerId    String
+  customer      Customer      @relation(fields: [customerId], references: [id])
+  generatedById String
+  generatedBy   User          @relation(fields: [generatedById], references: [id])
+  paymentStatus PaymentStatus @default(PENDING)
+  subtotal      Float
+  taxAmount     Float         @default(0)
+  discount      Float         @default(0)
+  total         Float
+  paidAmount    Float         @default(0)
+  dueDate       DateTime?
+  supplyDate    DateTime?
+  notes         String?
+  pdfPath       String?
+  xmlPath       String?
 
   // ZATCA e-invoicing (Fatoora)
-  qrCode         String?       @db.Text
-  invoiceHash    String?
-  previousHash   String?
-  zatcaStatus    ZatcaStatus   @default(NOT_SUBMITTED)
-  zatcaMessage   String?
+  qrCode       String?     @db.Text
+  invoiceHash  String?
+  previousHash String?
+  zatcaStatus  ZatcaStatus @default(NOT_SUBMITTED)
+  zatcaMessage String?
 
   // Credit / debit notes reference the invoice they correct
   originalInvoiceId String?
-  originalInvoice   Invoice?   @relation("InvoiceCorrections", fields: [originalInvoiceId], references: [id])
-  corrections       Invoice[]  @relation("InvoiceCorrections")
+  originalInvoice   Invoice?  @relation("InvoiceCorrections", fields: [originalInvoiceId], references: [id])
+  corrections       Invoice[] @relation("InvoiceCorrections")
   noteReason        String?
 
-  createdAt      DateTime      @default(now())
-  updatedAt      DateTime      @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  collections    Collection[]
+  collections Collection[]
 
   @@map("invoices")
 }
 
 model Collection {
-  id           String        @id @default(uuid())
-  invoiceId    String
-  invoice      Invoice       @relation(fields: [invoiceId], references: [id])
-  customerId   String
-  customer     Customer      @relation(fields: [customerId], references: [id])
+  id            String        @id @default(uuid())
+  invoiceId     String
+  invoice       Invoice       @relation(fields: [invoiceId], references: [id])
+  customerId    String
+  customer      Customer      @relation(fields: [customerId], references: [id])
   collectedById String
-  collectedBy  User          @relation(fields: [collectedById], references: [id])
-  amount       Float
-  method       PaymentMethod @default(CASH)
-  reference    String?
-  notes        String?
-  collectedAt  DateTime      @default(now())
+  collectedBy   User          @relation(fields: [collectedById], references: [id])
+  amount        Float
+  method        PaymentMethod @default(CASH)
+  reference     String?
+  notes         String?
+  collectedAt   DateTime      @default(now())
 
   @@map("collections")
 }
 
 model StockMovement {
-  id          String            @id @default(uuid())
-  productId   String
-  product     Product           @relation(fields: [productId], references: [id])
-  type        StockMovementType
-  quantity    Int
-  reason      String?
-  reference   String?
-  createdAt   DateTime          @default(now())
+  id        String            @id @default(uuid())
+  productId String
+  product   Product           @relation(fields: [productId], references: [id])
+  type      StockMovementType
+  quantity  Int
+  reason    String?
+  reference String?
+  createdAt DateTime          @default(now())
 
   @@map("stock_movements")
 }
@@ -345,12 +362,12 @@ model AppSetting {
 }
 
 model Route {
-  id         String      @id @default(uuid())
+  id         String           @id @default(uuid())
   name       String
   salesmanId String
-  salesman   User        @relation(fields: [salesmanId], references: [id])
-  isActive   Boolean     @default(true)
-  createdAt  DateTime    @default(now())
+  salesman   User             @relation(fields: [salesmanId], references: [id])
+  isActive   Boolean          @default(true)
+  createdAt  DateTime         @default(now())
   stops      RouteStop[]
   planDays   JourneyPlanDay[]
   journeys   Journey[]
@@ -370,51 +387,51 @@ model RouteStop {
 }
 
 model Vehicle {
-  id             String    @id @default(uuid())
-  vehicleNumber  String    @unique
-  make           String?
-  model          String?
-  color          String?
-  notes          String?
-  isActive       Boolean   @default(true)
-  assignedToId   String?
-  assignedTo     User?     @relation(fields: [assignedToId], references: [id])
-  assignedAt     DateTime?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  id            String    @id @default(uuid())
+  vehicleNumber String    @unique
+  make          String?
+  model         String?
+  color         String?
+  notes         String?
+  isActive      Boolean   @default(true)
+  assignedToId  String?
+  assignedTo    User?     @relation(fields: [assignedToId], references: [id])
+  assignedAt    DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
 
-  vanLoads       VanLoad[]
-  journeyPlans   JourneyPlan[]
-  journeys       Journey[]
+  vanLoads     VanLoad[]
+  journeyPlans JourneyPlan[]
+  journeys     Journey[]
 
   @@map("vehicles")
 }
 
 model VanLoad {
-  id          String        @id @default(uuid())
-  loadNumber  String        @unique
-  vehicleId   String?
-  vehicle     Vehicle?      @relation(fields: [vehicleId], references: [id])
-  salesmanId  String
-  salesman    User          @relation(fields: [salesmanId], references: [id])
-  status      VanLoadStatus @default(ACTIVE)
-  notes       String?
-  loadedAt    DateTime      @default(now())
-  returnedAt  DateTime?
-  items       VanLoadItem[]
+  id         String        @id @default(uuid())
+  loadNumber String        @unique
+  vehicleId  String?
+  vehicle    Vehicle?      @relation(fields: [vehicleId], references: [id])
+  salesmanId String
+  salesman   User          @relation(fields: [salesmanId], references: [id])
+  status     VanLoadStatus @default(ACTIVE)
+  notes      String?
+  loadedAt   DateTime      @default(now())
+  returnedAt DateTime?
+  items      VanLoadItem[]
 
   @@map("van_loads")
 }
 
 model VanLoadItem {
-  id          String   @id @default(uuid())
+  id          String  @id @default(uuid())
   vanLoadId   String
-  vanLoad     VanLoad  @relation(fields: [vanLoadId], references: [id], onDelete: Cascade)
+  vanLoad     VanLoad @relation(fields: [vanLoadId], references: [id], onDelete: Cascade)
   productId   String
-  product     Product  @relation(fields: [productId], references: [id])
+  product     Product @relation(fields: [productId], references: [id])
   loadedQty   Int
-  soldQty     Int      @default(0)
-  returnedQty Int      @default(0)
+  soldQty     Int     @default(0)
+  returnedQty Int     @default(0)
 
   @@unique([vanLoadId, productId])
   @@map("van_load_items")
@@ -454,16 +471,16 @@ model Attendance {
 }
 
 model StockRequest {
-  id              String             @id @default(uuid())
-  requestNumber   String             @unique
-  requestedById   String
-  requestedBy     User               @relation(fields: [requestedById], references: [id])
-  status          StockRequestStatus @default(PENDING)
-  notes           String?
-  vanLoadId       String?
-  items           StockRequestItem[]
-  createdAt       DateTime           @default(now())
-  updatedAt       DateTime           @updatedAt
+  id            String             @id @default(uuid())
+  requestNumber String             @unique
+  requestedById String
+  requestedBy   User               @relation(fields: [requestedById], references: [id])
+  status        StockRequestStatus @default(PENDING)
+  notes         String?
+  vanLoadId     String?
+  items         StockRequestItem[]
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
 
   @@map("stock_requests")
 }

@@ -65,6 +65,13 @@ export const createOrder = async (req: AuthRequest, res: Response) => {
   const customer = await prisma.customer.findUnique({ where: { id: customerId } });
   if (!customer) return res.status(404).json({ message: 'Customer not found' });
   if (!customer.isActive) return res.status(400).json({ message: 'Customer account is inactive' });
+  if (customer.approvalStatus !== 'APPROVED') {
+    return res.status(400).json({
+      message: customer.approvalStatus === 'PENDING'
+        ? 'This customer is waiting for supervisor approval'
+        : 'This customer was rejected by the supervisor',
+    });
+  }
 
   // Check if salesman has an active van load
   const activeVanLoad = await prisma.vanLoad.findFirst({

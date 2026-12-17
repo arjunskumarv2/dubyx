@@ -28,7 +28,9 @@ class _CustomersScreenState extends State<CustomersScreen> {
 
   Future<void> _load() async {
     try {
-      final data = await _api.get('/customers');
+      // Approved customers plus the ones this salesman added that are
+      // waiting for (or were refused) supervisor approval
+      final data = await _api.get('/customers', params: {'includePending': 'true'});
       setState(() {
         _customers = (data as List).map((c) => Customer.fromJson(c)).toList();
         _loading = false;
@@ -46,18 +48,65 @@ class _CustomersScreenState extends State<CustomersScreen> {
         c.ownerName.toLowerCase().contains(_search.toLowerCase()) ||
         c.phone.contains(_search)).toList();
 
-  void _showCreateModal() {
+  int get _pendingCount => _customers.where((c) => c.isPending).length;
+
+  void _showCreateModal({Customer? existing}) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => _CreateCustomerSheet(
-        onCreated: () {
+        existing: existing,
+        onCreated: (saved) {
           _load();
           Navigator.pop(ctx);
+          final pending = saved['approvalStatus'] == 'PENDING';
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(pending
+              ? 'Sent to your supervisor for approval. You can take orders once it is approved.'
+              : (existing == null ? 'Customer added' : 'Customer updated')),
+            backgroundColor: pending ? AppTheme.warning : AppTheme.success,
+            duration: const Duration(seconds: 4),
+          ));
         },
         api: _api,
       ),
+    );
+  }
+
+  void _showRejected(Customer c) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('${c.shopName} was not approved'),
+        content: Text(
+          'Supervisor\'s reason:\n${c.rejectionReason ?? 'No reason given'}\n\nCorrect the details and send it again for approval.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+          ElevatedButton(
+            onPressed: () { Navigator.pop(ctx); _showCreateModal(existing: c); },
+            child: const Text('Edit & resubmit'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _statusChip(Customer c) {
+    if (c.isApproved) return const SizedBox.shrink();
+    final color = c.isPending ? AppTheme.warning : AppTheme.error;
+    return Container(
+      margin: const EdgeInsets.only(top: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(20)),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(c.isPending ? Iconsax.clock : Iconsax.close_circle, size: 11, color: color),
+        const SizedBox(width: 4),
+        Text(c.isPending ? 'Waiting for approval' : 'Rejected · tap to fix',
+          style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: color)),
+      ]),
     );
   }
 
@@ -72,6 +121,25 @@ class _CustomersScreenState extends State<CustomersScreen> {
         label: const Text('Add Customer', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
       ),
       body: Column(children: [
+        if (_pendingCount > 0)
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppTheme.warning.withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: AppTheme.warning.withValues(alpha: 0.3)),
+            ),
+            child: Row(children: [
+              const Icon(Iconsax.clock, size: 18, color: AppTheme.warning),
+              const SizedBox(width: 10),
+              Expanded(child: Text(
+                '$_pendingCount customer${_pendingCount == 1 ? '' : 's'} waiting for supervisor approval',
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              )),
+            ]),
+          ),
         Padding(
           padding: const EdgeInsets.all(16),
           child: TextField(
@@ -94,6 +162,11 @@ class _CustomersScreenState extends State<CustomersScreen> {
                 final c = _filtered[i];
                 return Card(
                   margin: const EdgeInsets.only(bottom: 8),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                  onTap: c.isRejected ? () => _showRejected(c) : null,
+                  child: Opacity(
+                  opacity: c.isApproved ? 1 : 0.85,
                   child: Padding(
                     padding: const EdgeInsets.all(12),
                     child: Row(children: [
@@ -104,15 +177,18 @@ class _CustomersScreenState extends State<CustomersScreen> {
                       ),
                       const SizedBox(width: 12),
                       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text(c.shopName, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                        Text(c.shopName, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14), maxLines: 1, overflow: TextOverflow.ellipsis),
                         if (c.arabicShopName != null && c.arabicShopName!.isNotEmpty)
                           Text(c.arabicShopName!, style: const TextStyle(fontFamily: 'Segoe UI', fontSize: 13, color: AppTheme.textGray), textDirection: TextDirection.rtl),
                         Text(c.ownerName, style: const TextStyle(color: AppTheme.textGray, fontSize: 12)),
                         Row(children: [
                           const Icon(Iconsax.location, size: 11, color: AppTheme.textGray),
                           const SizedBox(width: 2),
-                          Text('${c.area}${c.route != null ? ' • ${c.route}' : ''}', style: const TextStyle(color: AppTheme.textGray, fontSize: 11)),
+                          Flexible(child: Text('${c.area}${c.route != null ? ' • ${c.route}' : ''}', style: const TextStyle(color: AppTheme.textGray, fontSize: 11), maxLines: 1, overflow: TextOverflow.ellipsis)),
                         ]),
+                        if (c.vatNumber != null && c.vatNumber!.isNotEmpty)
+                          Text('VAT ${c.vatNumber}', style: const TextStyle(color: AppTheme.textGray, fontSize: 11)),
+                        _statusChip(c),
                       ])),
                       Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
                         IconButton(
@@ -125,6 +201,8 @@ class _CustomersScreenState extends State<CustomersScreen> {
                       ]),
                     ]),
                   ),
+                  ),
+                  ),
                 );
               },
             ),
@@ -135,9 +213,10 @@ class _CustomersScreenState extends State<CustomersScreen> {
 }
 
 class _CreateCustomerSheet extends StatefulWidget {
-  final VoidCallback onCreated;
+  final void Function(Map<String, dynamic> saved) onCreated;
   final ApiService api;
-  const _CreateCustomerSheet({required this.onCreated, required this.api});
+  final Customer? existing;
+  const _CreateCustomerSheet({required this.onCreated, required this.api, this.existing});
 
   @override
   State<_CreateCustomerSheet> createState() => _CreateCustomerSheetState();
@@ -154,8 +233,57 @@ class _CreateCustomerSheetState extends State<_CreateCustomerSheet> {
   final _areaCtrl = TextEditingController();
   final _routeCtrl = TextEditingController();
   final _creditCtrl = TextEditingController(text: '0');
+  final _vatCtrl = TextEditingController();
+  final _crCtrl = TextEditingController();
   bool _saving = false;
   bool _translating = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final c = widget.existing;
+    if (c != null) {
+      _shopNameCtrl.text = c.shopName;
+      _arabicShopCtrl.text = c.arabicShopName ?? '';
+      _ownerCtrl.text = c.ownerName;
+      _phoneCtrl.text = c.phone;
+      _emailCtrl.text = c.email ?? '';
+      _addressCtrl.text = c.address;
+      _areaCtrl.text = c.area;
+      _routeCtrl.text = c.route ?? '';
+      _creditCtrl.text = c.creditLimit.toStringAsFixed(0);
+      _vatCtrl.text = c.vatNumber ?? '';
+      _crCtrl.text = c.crNumber ?? '';
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final c in [_shopNameCtrl, _arabicShopCtrl, _ownerCtrl, _phoneCtrl, _emailCtrl, _addressCtrl, _areaCtrl, _routeCtrl, _creditCtrl, _vatCtrl, _crCtrl]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  /// Saudi VAT number: 15 digits, starting and ending with 3. Optional —
+  /// a shop without one gets a simplified tax invoice.
+  String? _validateVat(String? v) {
+    final s = (v ?? '').replaceAll(' ', '');
+    if (s.isEmpty) return null;
+    return RegExp(r'^3\d{13}3$').hasMatch(s) ? null : '15 digits, starts and ends with 3';
+  }
+
+  String? _validateCr(String? v) {
+    final s = (v ?? '').replaceAll(' ', '');
+    if (s.isEmpty) return null;
+    return RegExp(r'^\d{10}$').hasMatch(s) ? null : 'CR number is 10 digits';
+  }
+
+  String? _validatePhone(String? v) {
+    final s = (v ?? '').replaceAll(RegExp(r'[\s-]'), '');
+    if (s.isEmpty) return 'Required';
+    return RegExp(r'^(\+?966|0)?5\d{8}$').hasMatch(s) ? null : 'Saudi mobile, e.g. 05XXXXXXXX';
+  }
 
   Future<void> _autoTranslate() async {
     final text = _shopNameCtrl.text.trim();
@@ -182,7 +310,7 @@ class _CreateCustomerSheetState extends State<_CreateCustomerSheet> {
     if (!_formKey.currentState!.validate()) return;
     setState(() => _saving = true);
     try {
-      await widget.api.post('/customers', {
+      final body = <String, dynamic>{
         'shopName': _shopNameCtrl.text.trim(),
         'arabicShopName': _arabicShopCtrl.text.trim().isEmpty ? null : _arabicShopCtrl.text.trim(),
         'ownerName': _ownerCtrl.text.trim(),
@@ -192,8 +320,13 @@ class _CreateCustomerSheetState extends State<_CreateCustomerSheet> {
         'area': _areaCtrl.text.trim(),
         'route': _routeCtrl.text.trim().isEmpty ? null : _routeCtrl.text.trim(),
         'creditLimit': double.tryParse(_creditCtrl.text) ?? 0,
-      });
-      widget.onCreated();
+        'vatNumber': _vatCtrl.text.replaceAll(' ', '').isEmpty ? null : _vatCtrl.text.replaceAll(' ', ''),
+        'crNumber': _crCtrl.text.replaceAll(' ', '').isEmpty ? null : _crCtrl.text.replaceAll(' ', ''),
+      };
+      final saved = widget.existing == null
+        ? await widget.api.post('/customers', body)
+        : await widget.api.put('/customers/${widget.existing!.id}', body);
+      widget.onCreated(Map<String, dynamic>.from(saved as Map));
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString().replaceAll('Exception: ', '')), backgroundColor: AppTheme.error));
@@ -215,7 +348,7 @@ class _CreateCustomerSheetState extends State<_CreateCustomerSheet> {
             child: Row(children: [
               const Icon(Iconsax.shop_add, color: Colors.white, size: 20),
               const SizedBox(width: 10),
-              const Expanded(child: Text('Add New Customer', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16))),
+              Expanded(child: Text(widget.existing == null ? 'Add New Customer' : 'Edit & Resubmit', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16))),
               IconButton(icon: const Icon(Icons.close, color: Colors.white), onPressed: () => Navigator.pop(context), visualDensity: VisualDensity.compact),
             ]),
           ),
@@ -279,7 +412,7 @@ class _CreateCustomerSheetState extends State<_CreateCustomerSheet> {
                         controller: _phoneCtrl,
                         decoration: _inputDecor('05XXXXXXXX'),
                         keyboardType: TextInputType.phone,
-                        validator: (v) => v!.trim().isEmpty ? 'Required' : null,
+                        validator: _validatePhone,
                       ),
                     ])),
                     const SizedBox(width: 10),
@@ -322,6 +455,30 @@ class _CreateCustomerSheetState extends State<_CreateCustomerSheet> {
                   ]),
                   const SizedBox(height: 10),
 
+                  _label('VAT Number (الرقم الضريبي)'),
+                  TextFormField(
+                    controller: _vatCtrl,
+                    decoration: _inputDecor('3XXXXXXXXXXXXX3').copyWith(
+                      helperText: 'Leave empty if the shop is not VAT registered',
+                      helperStyle: const TextStyle(fontSize: 10),
+                      counterText: '',
+                    ),
+                    keyboardType: TextInputType.number,
+                    maxLength: 15,
+                    validator: _validateVat,
+                  ),
+                  const SizedBox(height: 10),
+
+                  _label('CR Number (السجل التجاري)'),
+                  TextFormField(
+                    controller: _crCtrl,
+                    decoration: _inputDecor('10 digits').copyWith(counterText: ''),
+                    keyboardType: TextInputType.number,
+                    maxLength: 10,
+                    validator: _validateCr,
+                  ),
+                  const SizedBox(height: 10),
+
                   _label('Credit Limit (SAR)'),
                   TextFormField(
                     controller: _creditCtrl,
@@ -337,11 +494,11 @@ class _CreateCustomerSheetState extends State<_CreateCustomerSheet> {
                       icon: _saving
                         ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
                         : const Icon(Icons.save_outlined, size: 18),
-                      label: Text(_saving ? 'Saving...' : 'Save Customer'),
+                      label: Text(_saving ? 'Saving...' : (widget.existing == null ? 'Save Customer' : 'Send for Approval')),
                       style: ElevatedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14), textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
                     ),
                   ),
-                  const SizedBox(height: 8),
+                  SizedBox(height: 8 + MediaQuery.of(context).padding.bottom),
                 ]),
               ),
             ),

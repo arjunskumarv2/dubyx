@@ -52,6 +52,8 @@ router.post('/customers', authenticate, customerCtrl.createCustomer);
 router.put('/customers/:id', authenticate, customerCtrl.updateCustomer);
 router.post('/customers/:id/photos', authenticate, upload.single('photo'), customerCtrl.uploadPhoto);
 router.get('/customers/:id/balance', authenticate, customerCtrl.getCustomerBalance);
+router.post('/customers/:id/approve', authenticate, authorize(...adminRoles, 'MANAGER'), customerCtrl.approveCustomer);
+router.post('/customers/:id/reject', authenticate, authorize(...adminRoles, 'MANAGER'), customerCtrl.rejectCustomer);
 
 // Products & Categories
 router.get('/products', authenticate, productCtrl.getProducts);

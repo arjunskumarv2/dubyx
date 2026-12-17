@@ -46,6 +46,15 @@ class ApiService {
     return _handle(res);
   }
 
+  Future<dynamic> put(String path, Map<String, dynamic> body) async {
+    final res = await http.put(
+      Uri.parse('${AppConstants.apiBaseUrl}$path'),
+      headers: await _headers,
+      body: jsonEncode(body),
+    ).timeout(_timeout);
+    return _handle(res);
+  }
+
   Future<dynamic> patch(String path, Map<String, dynamic> body) async {
     final res = await http.patch(
       Uri.parse('${AppConstants.apiBaseUrl}$path'),

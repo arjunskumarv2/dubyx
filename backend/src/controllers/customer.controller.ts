@@ -1,3 +1,4 @@
+import { io } from '../index';
 import { Request, Response } from 'express';
 import prisma from '../config/database';
 import { AuthRequest } from '../middleware/auth';
@@ -41,10 +42,32 @@ const saudiFields = (body: any) => ({
   additionalNumber: body.additionalNumber || null,
 });
 
-export const getCustomers = async (req: Request, res: Response) => {
+const isSupervisor = (role?: string) => role === 'SUPER_ADMIN' || role === 'ADMIN' || role === 'MANAGER';
+
+/**
+ * Only approved customers by default, so every picker (orders, routes,
+ * journeys) offers only shops that can be sold to. Customer lists pass
+ * includePending=true: supervisors then see every customer, a salesman sees
+ * the approved ones plus those he added that are pending or rejected.
+ * `approvalStatus` filters to one state (supervisors only).
+ */
+const approvalWhere = (req: AuthRequest) => {
+  const { includePending, approvalStatus } = req.query;
+  const supervisor = isSupervisor(req.user?.role);
+  if (approvalStatus && supervisor) return { approvalStatus: approvalStatus as any };
+  if (includePending !== 'true') return { approvalStatus: 'APPROVED' as const };
+  if (supervisor) return {};
+  return { OR: [{ approvalStatus: 'APPROVED' as const }, { createdById: req.user!.id }] };
+};
+
+const creatorSelect = { select: { id: true, name: true } };
+
+export const getCustomers = async (req: AuthRequest, res: Response) => {
   const { search, area, route, isActive } = req.query;
   const customers = await prisma.customer.findMany({
+    include: { createdBy: creatorSelect, approvedBy: creatorSelect },
     where: {
+      AND: [approvalWhere(req)],
       ...(isActive !== undefined ? { isActive: isActive === 'true' } : { isActive: true }),
       ...(area ? { area: { contains: area as string, mode: 'insensitive' } } : {}),
       ...(route ? { route: { contains: route as string, mode: 'insensitive' } } : {}),
@@ -59,10 +82,12 @@ export const getCustomers = async (req: Request, res: Response) => {
   res.json(customers);
 };
 
-export const getCustomer = async (req: Request, res: Response) => {
+export const getCustomer = async (req: AuthRequest, res: Response) => {
   const customer = await prisma.customer.findUnique({
     where: { id: req.params.id },
     include: {
+      createdBy: creatorSelect,
+      approvedBy: creatorSelect,
       orders: {
         orderBy: { createdAt: 'desc' },
         take: 10,
@@ -76,7 +101,7 @@ export const getCustomer = async (req: Request, res: Response) => {
   res.json(customer);
 };
 
-export const createCustomer = async (req: Request, res: Response) => {
+export const createCustomer = async (req: AuthRequest, res: Response) => {
   const { shopName, arabicShopName, ownerName, phone, email, address, area, route, creditLimit, taxNumber, latitude, longitude, notes } = req.body;
 
   const error = validateSaudiFields(req.body);
@@ -89,16 +114,35 @@ export const createCustomer = async (req: Request, res: Response) => {
       email, address, area, route,
       creditLimit: creditLimit || 0, taxNumber, latitude, longitude, notes,
       ...saudiFields(req.body),
+      createdById: req.user!.id,
+      // A salesman's new customer needs a supervisor's approval before use
+      ...(isSupervisor(req.user!.role)
+        ? { approvalStatus: 'APPROVED' as const, approvedById: req.user!.id, approvedAt: new Date() }
+        : { approvalStatus: 'PENDING' as const }),
     },
   });
+  if (customer.approvalStatus === 'PENDING') {
+    io.to('admins').emit('customer:pending', { id: customer.id, shopName: customer.shopName, createdBy: req.user!.name });
+  }
   res.status(201).json(customer);
 };
 
-export const updateCustomer = async (req: Request, res: Response) => {
+export const updateCustomer = async (req: AuthRequest, res: Response) => {
   const { shopName, arabicShopName, ownerName, phone, email, address, area, route, creditLimit, taxNumber, latitude, longitude, notes, isActive } = req.body;
 
   const error = validateSaudiFields(req.body);
   if (error) return res.status(400).json({ message: error });
+
+  const existing = await prisma.customer.findUnique({ where: { id: req.params.id } });
+  if (!existing) return res.status(404).json({ message: 'Customer not found' });
+  const supervisor = isSupervisor(req.user!.role);
+  if (!supervisor && existing.approvalStatus !== 'APPROVED' && existing.createdById !== req.user!.id) {
+    return res.status(403).json({ message: 'Access denied' });
+  }
+  // A salesman who corrects a rejected customer sends it back for approval
+  const resubmit = !supervisor && existing.approvalStatus === 'REJECTED'
+    ? { approvalStatus: 'PENDING' as const, rejectionReason: null }
+    : {};
 
   const customer = await prisma.customer.update({
     where: { id: req.params.id },
@@ -106,10 +150,42 @@ export const updateCustomer = async (req: Request, res: Response) => {
       shopName, arabicShopName, ownerName,
       phone: phone ? zatca.normalizeSaudiPhone(phone) : phone,
       email, address, area, route,
-      creditLimit, taxNumber, latitude, longitude, notes, isActive,
+      creditLimit, taxNumber, latitude, longitude, notes,
+      // Activating or deactivating an account is a supervisor's decision
+      ...(supervisor ? { isActive } : {}),
       ...saudiFields(req.body),
+      ...resubmit,
     },
   });
+  res.json(customer);
+};
+
+export const approveCustomer = async (req: AuthRequest, res: Response) => {
+  const existing = await prisma.customer.findUnique({ where: { id: req.params.id } });
+  if (!existing) return res.status(404).json({ message: 'Customer not found' });
+  const customer = await prisma.customer.update({
+    where: { id: req.params.id },
+    data: { approvalStatus: 'APPROVED', approvedById: req.user!.id, approvedAt: new Date(), rejectionReason: null },
+    include: { createdBy: creatorSelect, approvedBy: creatorSelect },
+  });
+  io.to('admins').emit('customer:reviewed', { id: customer.id, approvalStatus: customer.approvalStatus });
+  res.json(customer);
+};
+
+export const rejectCustomer = async (req: AuthRequest, res: Response) => {
+  const reason = String(req.body?.reason || '').trim();
+  if (!reason) return res.status(400).json({ message: 'A reason is required so the salesman can correct it' });
+  const existing = await prisma.customer.findUnique({ where: { id: req.params.id } });
+  if (!existing) return res.status(404).json({ message: 'Customer not found' });
+  if (existing.approvalStatus === 'APPROVED') {
+    return res.status(400).json({ message: 'Customer is already approved. Deactivate it instead.' });
+  }
+  const customer = await prisma.customer.update({
+    where: { id: req.params.id },
+    data: { approvalStatus: 'REJECTED', approvedById: req.user!.id, approvedAt: new Date(), rejectionReason: reason },
+    include: { createdBy: creatorSelect, approvedBy: creatorSelect },
+  });
+  io.to('admins').emit('customer:reviewed', { id: customer.id, approvalStatus: customer.approvalStatus });
   res.json(customer);
 };
 

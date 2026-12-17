@@ -1,7 +1,7 @@
 name: dubyx
 description: Dubyx - B2B Sales App for Field Executives
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.0.1+2
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -59,9 +59,17 @@ dev_dependencies:
   flutter_launcher_icons: ^0.14.3
 
 flutter_launcher_icons:
-  android: true
+  android: "ic_launcher"
   ios: true
   remove_alpha_ios: true
+  min_sdk_android: 21
+  # Android 8+: adaptive icon, so every launcher shape (circle, squircle,
+  # teardrop) shows the mark full size instead of shrinking it onto white
+  adaptive_icon_background: "assets/icons/app_icon_background.png"
+  adaptive_icon_foreground: "assets/icons/app_icon_foreground.png"
+  adaptive_icon_foreground_inset: 0
+  # Android 13+ themed icons
+  adaptive_icon_monochrome: "assets/icons/app_icon_monochrome.png"
   web:
     generate: true
     background_color: "#8D1B3D"
