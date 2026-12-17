@@ -17,6 +17,14 @@
 		reverse_proxy api:5000
 	}
 
+	# Staff web app (Flutter PWA) — its own SPA fallback under /app/
+	redir /app /app/
+	handle /app/* {
+		root * /srv/portal
+		try_files {path} /app/index.html
+		file_server
+	}
+
 	# Everything else is the admin portal (SPA — unknown paths fall back to index.html)
 	handle {
 		root * /srv/portal

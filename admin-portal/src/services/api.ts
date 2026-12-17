@@ -1,7 +1,7 @@
 import axios from 'axios';
 
-// Always same-origin. In production Vercel rewrites /api to the backend
-// (see vercel.json); in development Vite proxies it (see vite.config.ts).
+// Always same-origin. In production Caddy serves the portal and routes /api
+// to the backend (see deploy/Caddyfile); in development Vite proxies it.
 // Deliberately not configurable: a stale VITE_API_URL in the hosting
 // dashboard silently overrides the rewrite and points the portal at a dead
 // backend, which is exactly what happened with the old Render URL.

@@ -13,10 +13,18 @@ import { setupSocketIO } from './services/socket.service';
 const app = express();
 const httpServer = createServer(app);
 
+// The portal and staff web app are served by Caddy from the same host as the
+// API (FRONTEND_URL), so that is the only browser origin needed in production.
+const allowedOrigins = [
+  process.env.FRONTEND_URL,
+  'http://localhost:5173',
+  'http://localhost:3000',
+].filter(Boolean) as string[];
+
 export const io = new Server(httpServer, {
   cors: {
     origin: (origin, callback) => {
-      if (!origin || !origin.includes('://') || origin.endsWith('.vercel.app') || origin.includes('localhost')) {
+      if (!origin || !origin.includes('://') || allowedOrigins.includes(origin)) {
         callback(null, true);
       } else {
         callback(new Error('Not allowed by CORS'));
@@ -27,17 +35,9 @@ export const io = new Server(httpServer, {
   },
 });
 
-const allowedOrigins = [
-  'https://dubyx.vercel.app',
-  'https://dubyx-git-main-arjuns-projects-4c5985fd.vercel.app',
-  process.env.FRONTEND_URL,
-  'http://localhost:5173',
-  'http://localhost:3000',
-].filter(Boolean) as string[];
-
 app.use(cors({
   origin: (origin, callback) => {
-    if (!origin || allowedOrigins.includes(origin) || origin.endsWith('.vercel.app')) {
+    if (!origin || allowedOrigins.includes(origin)) {
       callback(null, true);
     } else {
       callback(new Error('Not allowed by CORS'));
