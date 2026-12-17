@@ -4,7 +4,7 @@ class AppConstants {
   ///   flutter build apk --release --dart-define=API_BASE_URL=https://api.example.com/api
   static const String apiBaseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'https://43-204-250-145.sslip.io/api',
+    defaultValue: 'https://13-200-43-75.sslip.io/api',
   );
 
   // Brand colors
