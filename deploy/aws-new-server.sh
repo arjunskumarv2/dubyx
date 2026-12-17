@@ -17,12 +17,20 @@ set -euo pipefail
 REGION="${REGION:-ap-south-1}"
 TYPE="${TYPE:-t3.small}"
 NAME="${NAME:-dubyx}"
-export AWS_DEFAULT_REGION="$REGION"
+# CloudShell sets AWS_REGION to its own region, and that beats
+# AWS_DEFAULT_REGION — so set both, or everything lands in the wrong region.
+export AWS_REGION="$REGION" AWS_DEFAULT_REGION="$REGION"
+echo "==> Region: $REGION"
 
 echo "==> Elastic IP"
-ALLOC_ID=$(aws ec2 allocate-address --domain vpc \
-  --tag-specifications "ResourceType=elastic-ip,Tags=[{Key=Name,Value=$NAME}]" \
-  --query AllocationId --output text)
+# Reuse a spare one from an earlier run rather than paying for two
+ALLOC_ID=$(aws ec2 describe-addresses --filters Name=tag:Name,Values=$NAME \
+  --query 'Addresses[?AssociationId==null]|[0].AllocationId' --output text)
+if [ -z "$ALLOC_ID" ] || [ "$ALLOC_ID" = "None" ]; then
+  ALLOC_ID=$(aws ec2 allocate-address --domain vpc \
+    --tag-specifications "ResourceType=elastic-ip,Tags=[{Key=Name,Value=$NAME}]" \
+    --query AllocationId --output text)
+fi
 IP=$(aws ec2 describe-addresses --allocation-ids "$ALLOC_ID" --query 'Addresses[0].PublicIp' --output text)
 DOMAIN="${IP//./-}.sslip.io"
 echo "    $IP  ->  https://$DOMAIN"
@@ -41,12 +49,17 @@ fi
 echo "    $SG_ID"
 
 echo "==> IAM role for SSM (manage the box from CloudShell, no SSH key)"
-if ! aws iam get-instance-profile --instance-profile-name $NAME-ssm >/dev/null 2>&1; then
+# Each piece is checked on its own, so a half-finished earlier run is completed
+if ! aws iam get-role --role-name $NAME-ssm >/dev/null 2>&1; then
   aws iam create-role --role-name $NAME-ssm --assume-role-policy-document \
     '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"ec2.amazonaws.com"},"Action":"sts:AssumeRole"}]}' >/dev/null
-  aws iam attach-role-policy --role-name $NAME-ssm \
-    --policy-arn arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+fi
+aws iam attach-role-policy --role-name $NAME-ssm \
+  --policy-arn arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+if ! aws iam get-instance-profile --instance-profile-name $NAME-ssm >/dev/null 2>&1; then
   aws iam create-instance-profile --instance-profile-name $NAME-ssm >/dev/null
+fi
+if [ "$(aws iam get-instance-profile --instance-profile-name $NAME-ssm --query 'length(InstanceProfile.Roles)' --output text)" = "0" ]; then
   aws iam add-role-to-instance-profile --instance-profile-name $NAME-ssm --role-name $NAME-ssm
   sleep 15  # a new instance profile takes a moment to become usable
 fi
