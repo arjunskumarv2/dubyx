@@ -165,4 +165,22 @@ router.get('/settings', authenticate, settingsCtrl.getSettings);
 router.put('/settings/:key', authenticate, authorize('SUPER_ADMIN', 'ADMIN'), settingsCtrl.updateSetting);
 router.put('/settings', authenticate, authorize('SUPER_ADMIN', 'ADMIN'), settingsCtrl.updateSettings);
 
+// Express 4 does not catch errors thrown by async handlers: an unhandled
+// rejection (e.g. "Insufficient stock", a duplicate SKU) crashed the whole
+// process. Route every handler's rejection to the error middleware instead.
+for (const layer of (router as any).stack) {
+  for (const l of layer.route?.stack ?? []) {
+    const fn = l.handle;
+    if (fn.length >= 4) continue;
+    l.handle = (req: any, res: any, next: any) => {
+      try {
+        const out = fn(req, res, next);
+        if (out && typeof out.catch === 'function') out.catch(next);
+      } catch (err) {
+        next(err);
+      }
+    };
+  }
+}
+
 export default router;

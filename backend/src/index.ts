@@ -60,6 +60,26 @@ app.get('/health', (_req, res) => {
   res.json({ status: 'ok', service: 'Dubyx API', version: '1.0.0', timestamp: new Date() });
 });
 
+// Errors from route handlers: answer the request instead of crashing
+app.use((err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (res.headersSent) return next(err);
+  if (err?.code === 'P2002') {
+    const fields = Array.isArray(err.meta?.target) ? err.meta.target.join(', ') : 'value';
+    return res.status(409).json({ message: `A record with this ${fields} already exists` });
+  }
+  if (err?.code === 'P2025') return res.status(404).json({ message: 'Record not found' });
+  if (err?.name?.startsWith('Prisma')) {
+    console.error(err);
+    return res.status(400).json({ message: 'Invalid request' });
+  }
+  if (err instanceof Error) return res.status(400).json({ message: err.message });
+  console.error(err);
+  res.status(500).json({ message: 'Internal server error' });
+});
+
+// Last resort: log, never take the server down for one bad request
+process.on('unhandledRejection', (reason) => console.error('Unhandled rejection:', reason));
+
 // Setup Socket.IO for GPS tracking
 setupSocketIO(io);
 
