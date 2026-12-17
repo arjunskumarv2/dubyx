@@ -1,0 +1,192 @@
+name: CI/CD
+
+# Every push and pull request: check the backend, portal and app still build.
+# Push to main: deploy the server (AWS SSM, no SSH) when backend/portal/deploy
+# changed, and publish a signed APK as a GitHub release when the app changed.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Deploy the server now
+        type: boolean
+        default: true
+      apk:
+        description: Build and publish the APK
+        type: boolean
+        default: false
+      force:
+        description: Rebuild everything on the server, not only what changed
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: 3.44.6
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      server: ${{ steps.filter.outputs.server }}
+      app: ${{ steps.filter.outputs.app }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            server:
+              - 'backend/**'
+              - 'admin-portal/**'
+              - 'deploy/**'
+            app:
+              - 'mobile-app/**'
+
+  backend:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: backend } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm, cache-dependency-path: backend/package-lock.json }
+      - run: npm ci
+      - run: npx prisma generate
+      - name: Type-check
+        run: npx tsc --noEmit -p .
+
+  portal:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: admin-portal } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: npm install --no-audit --no-fund
+      - run: npm run build
+
+  app:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: mobile-app } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
+      - run: flutter pub get
+      - name: Analyze (errors and warnings fail the build)
+        run: flutter analyze --no-fatal-infos
+
+  deploy:
+    needs: [changes, backend, portal]
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' && needs.changes.outputs.server == 'true' ||
+       github.event_name == 'workflow_dispatch' && inputs.deploy)
+    runs-on: ubuntu-latest
+    concurrency: { group: deploy-production, cancel-in-progress: false }
+    permissions:
+      id-token: write   # GitHub OIDC -> short-lived AWS credentials
+      contents: read
+    steps:
+      - name: Check configuration
+        env:
+          ROLE: ${{ vars.AWS_ROLE_ARN }}
+          INSTANCE: ${{ vars.DEPLOY_INSTANCE_ID }}
+        run: |
+          if [ -z "$ROLE" ] || [ -z "$INSTANCE" ]; then
+            echo "::error::Set the AWS_ROLE_ARN and DEPLOY_INSTANCE_ID repository variables (run deploy/aws-github-cicd.sh in CloudShell)"
+            exit 1
+          fi
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ap-south-1
+      - name: Deploy via SSM
+        env:
+          INSTANCE: ${{ vars.DEPLOY_INSTANCE_ID }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force && '1' || '' }}
+        run: |
+          # Fetch first and run the script from origin/main, so a new
+          # update.sh is used even before the server has pulled it
+          CMD="set -e; cd /opt/dubyx && git fetch -q origin main && git show origin/main:deploy/update.sh > /tmp/dubyx-update.sh && FORCE=$FORCE bash /tmp/dubyx-update.sh"
+          ID=$(aws ssm send-command \
+            --instance-ids "$INSTANCE" \
+            --document-name AWS-RunShellScript \
+            --timeout-seconds 1800 \
+            --comment "GitHub ${GITHUB_SHA::7}" \
+            --parameters "$(jq -nc --arg c "$CMD" '{commands: [$c]}')" \
+            --query Command.CommandId --output text)
+          echo "SSM command $ID"
+          while :; do
+            sleep 15
+            STATUS=$(aws ssm get-command-invocation --command-id "$ID" --instance-id "$INSTANCE" \
+              --query Status --output text 2>/dev/null || echo Pending)
+            case "$STATUS" in Pending|InProgress|Delayed) echo "… $STATUS"; continue;; esac
+            break
+          done
+          aws ssm get-command-invocation --command-id "$ID" --instance-id "$INSTANCE" \
+            --query StandardOutputContent --output text
+          ERR=$(aws ssm get-command-invocation --command-id "$ID" --instance-id "$INSTANCE" \
+            --query StandardErrorContent --output text)
+          [ -n "$ERR" ] && [ "$ERR" != "None" ] && echo "--- stderr ---" && echo "$ERR"
+          echo "Result: $STATUS"
+          [ "$STATUS" = Success ]
+
+  android:
+    needs: [changes, app]
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' && needs.changes.outputs.app == 'true' ||
+       github.event_name == 'workflow_dispatch' && inputs.apk)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # create the release
+    defaults: { run: { working-directory: mobile-app } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
+      - name: Release signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 secret is missing; a debug-signed APK cannot update installed apps"
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=dubyx\nstoreFile=%s\n' \
+            "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" "$RUNNER_TEMP/release.jks" > android/key.properties
+      - run: flutter pub get
+      - run: flutter build apk --release
+      - name: Name the APK
+        id: meta
+        run: |
+          VERSION=$(grep '^version:' pubspec.yaml | awk '{print $2}')
+          NAME=${VERSION%%+*}; CODE=${VERSION##*+}
+          cp build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/Dubyx-$NAME.apk"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "file=$RUNNER_TEMP/Dubyx-$NAME.apk" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Dubyx-${{ steps.meta.outputs.name }}-apk
+          path: ${{ steps.meta.outputs.file }}
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: app-v${{ steps.meta.outputs.name }}-${{ github.run_number }}
+          name: Dubyx ${{ steps.meta.outputs.name }} (build ${{ steps.meta.outputs.code }}, run ${{ github.run_number }})
+          target_commitish: ${{ github.sha }}
+          make_latest: true
+          files: ${{ steps.meta.outputs.file }}
+          body: |
+            Android app built from ${{ github.sha }}.
+            Install over the previous version — staff stay signed in.
+            Server: https://13-200-43-75.sslip.io

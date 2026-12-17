@@ -99,3 +99,28 @@ docker compose exec db pg_dump -U dubyx dubyx > backup-$(date +%F).sql
 Take regular `pg_dump` backups to S3 or off-box — a single instance has no
 managed backup, unlike RDS. ZATCA requires tax invoices to be retained for
 six years, so this matters for compliance, not just uptime.
+
+## CI/CD (GitHub Actions)
+
+`.github/workflows/ci-cd.yml` runs on every push and pull request:
+
+| Job | When | What |
+|---|---|---|
+| backend, portal, app | always | type-check the API, build the portal, analyze the Flutter app |
+| deploy | push to `main` touching `backend/`, `admin-portal/` or `deploy/` | runs `deploy/update.sh` on the server through AWS SSM, then checks `/health` |
+| android | push to `main` touching `mobile-app/` | builds a release-signed APK and publishes it as a GitHub release |
+
+Any of them can also be started by hand from the Actions tab (**Run workflow**).
+
+One-time setup:
+
+1. In AWS CloudShell run `deploy/aws-github-cicd.sh`. It lets GitHub's OIDC
+   tokens assume a role that can only send SSM commands to the Dubyx instance,
+   and only for pushes to `main` — no AWS keys are stored in GitHub.
+2. Repository **variables**: `AWS_ROLE_ARN`, `DEPLOY_INSTANCE_ID` (printed by the script).
+3. Repository **secrets**: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`
+   — the release signing key. Keep an offline backup of it: an app signed with
+   a different key cannot be installed over the current one.
+
+`update.sh` only rebuilds what changed (portal, API, Caddy). To rebuild
+everything: Actions → CI/CD → Run workflow → *force*.
